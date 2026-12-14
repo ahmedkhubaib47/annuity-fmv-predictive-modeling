@@ -1,0 +1,13 @@
+Package: annuityfmv
+Title: Annuity Fair Market Value Predictive Modeling (Reconstruction)
+Version: 0.1.0
+Author: Ahmed Khubaib
+Description: Reconstructed implementation of a predictive analytics project
+    modelling annuity fair market value from policy characteristics, with
+    exhaustive best-subset and forward variable selection. Runs on a
+    clearly labelled synthetic dataset because the original policy data
+    is restricted.
+Depends: R (>= 4.0)
+Imports: leaps, jsonlite
+License: All rights reserved
+Encoding: UTF-8
