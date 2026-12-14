@@ -1,0 +1,9 @@
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+*.Rcheck/
+.Renviron
+data/raw/
+*.csv
+!data/sample/*.csv
