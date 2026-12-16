@@ -34,22 +34,54 @@ split_train_test <- function(df, train_n = 7000, seed = 20261214) {
 #'
 #' @param train Training data frame.
 #' @param predictors Candidate predictor names (23 source variables).
+#' @param winsor_prob Tail probability winsorised in each tail of the
+#'   error-prone recorded fields (default 0.005, i.e. limits at the 0.5th
+#'   and 99.5th training percentiles). Use 0 (or `NA`) for no winsorisation.
+#'   Exposed so the sensitivity analysis can vary the threshold while every
+#'   other preprocessing step is held fixed.
+#' @param impute Numeric imputation strategy: `"median"` (default),
+#'   `"mean"`, or `"median_indicator"` (median imputation plus a 0/1
+#'   missingness-indicator column for each numeric variable that had any
+#'   missing values in the training data). Factor variables are always
+#'   mode-imputed.
 #' @return A preprocessor object for [transform_preprocessor()].
-fit_preprocessor <- function(train, predictors) {
+fit_preprocessor <- function(train, predictors, winsor_prob = 0.005,
+                             impute = c("median", "mean",
+                                        "median_indicator")) {
+  impute <- match.arg(impute)
+  if (length(winsor_prob) != 1 || (!is.na(winsor_prob) &&
+      (winsor_prob < 0 || winsor_prob >= 0.5))) {
+    stop("winsor_prob must be a single value in [0, 0.5) or NA.")
+  }
   numeric_vars <- predictors[vapply(train[predictors], is.numeric,
                                     logical(1))]
   factor_vars <- setdiff(predictors, numeric_vars)
 
   medians <- vapply(train[numeric_vars],
                     function(x) median(x, na.rm = TRUE), numeric(1))
+  means <- vapply(train[numeric_vars],
+                  function(x) mean(x, na.rm = TRUE), numeric(1))
+  # Indicator columns are only created for variables actually observed to
+  # be missing in training; a constant-zero indicator would be aliased.
+  indicator_vars <- if (impute == "median_indicator") {
+    numeric_vars[vapply(train[numeric_vars],
+                        function(x) anyNA(x), logical(1))]
+  } else {
+    character(0)
+  }
   # Winsorisation is restricted to error-prone recorded fields; genuine
   # heavy-tailed quantities such as account value are left untouched so
   # tail policies remain predictable.
   winsor_vars <- intersect(c("premium_annual", "prior_withdrawals"),
                            numeric_vars)
-  winsor_limits <- lapply(train[winsor_vars], function(x) {
-    quantile(x, probs = c(0.005, 0.995), na.rm = TRUE, names = FALSE)
-  })
+  winsor_limits <- if (is.na(winsor_prob) || winsor_prob == 0) {
+    list()
+  } else {
+    lapply(train[winsor_vars], function(x) {
+      quantile(x, probs = c(winsor_prob, 1 - winsor_prob),
+               na.rm = TRUE, names = FALSE)
+    })
+  }
   modes <- vapply(train[factor_vars], function(x) {
     tab <- table(x)
     names(tab)[which.max(tab)]
@@ -57,7 +89,9 @@ fit_preprocessor <- function(train, predictors) {
   factor_levels <- lapply(train[factor_vars], function(x) levels(factor(x)))
 
   prep <- list(predictors = predictors, numeric_vars = numeric_vars,
-               factor_vars = factor_vars, medians = medians,
+               factor_vars = factor_vars, medians = medians, means = means,
+               impute = impute, indicator_vars = indicator_vars,
+               winsor_prob = winsor_prob,
                winsor_limits = winsor_limits, modes = modes,
                factor_levels = factor_levels)
   # Record the design-matrix columns implied by the training data so the
@@ -69,15 +103,22 @@ fit_preprocessor <- function(train, predictors) {
 # Internal: impute, winsorise, engineer features and dummy-encode.
 .design_matrix <- function(prep, df) {
   out <- df[, prep$predictors, drop = FALSE]
+  # Missingness indicators must be recorded before imputation overwrites NA.
+  indicators <- list()
+  for (v in prep$indicator_vars) {
+    indicators[[paste0(v, "_missing")]] <- as.numeric(is.na(out[[v]]))
+  }
+  fill_values <- if (identical(prep$impute, "mean")) prep$means else prep$medians
   for (v in prep$numeric_vars) {
     x <- out[[v]]
-    x[is.na(x)] <- prep$medians[[v]]
+    x[is.na(x)] <- fill_values[[v]]
     if (v %in% names(prep$winsor_limits)) {
       lim <- prep$winsor_limits[[v]]
       x <- pmin(pmax(x, lim[1]), lim[2])
     }
     out[[v]] <- x
   }
+  for (nm in names(indicators)) out[[nm]] <- indicators[[nm]]
   for (v in prep$factor_vars) {
     x <- as.character(out[[v]])
     x[is.na(x)] <- prep$modes[[v]]

@@ -1,0 +1,8 @@
+"model","key","n_terms","cv_rmse","cv_method","test_rmse","test_mae","test_r_squared","test_mean_bias"
+"Interaction-search OLS (BIC forward)","interaction_search",26,24213.5410011887,"5-fold CV of full procedure",26786.7769711702,13882.8924099752,0.943503466689617,1078.2183063665
+"Spline GAM-style OLS (ns, df = 4)","spline_gam",62,37219.0602323782,"5-fold CV of full procedure",40099.6172826325,23316.5401999485,0.873391946554492,1320.91647005066
+"Elastic-net (alpha = 0.5)","elastic_net",33,37280.432701321,"Nested CV, pooled outer folds (5 x 5)",40239.0536250807,23382.9949526714,0.872509920322862,1343.54037872389
+"Lasso (alpha = 1)","lasso",33,37300.0683801447,"Nested CV, pooled outer folds (5 x 5)",40254.743593305,23366.4668363232,0.872410479352005,1341.23212672768
+"Best-subset OLS (exhaustive)","best_subset",14,37318.7567959823,"5-fold CV of selection procedure (min over size)",40280.3004606884,23534.8690088969,0.872248420261839,1324.71237570335
+"Forward-selection OLS","forward",14,37318.9152275751,"5-fold CV of selection procedure (min over size)",40333.1769927505,23532.0488848705,0.871912797430954,1326.40157263604
+"Ridge (alpha = 0)","ridge",41,38621.7969783656,"Nested CV, pooled outer folds (5 x 5)",40820.6717860737,23476.5893004998,0.868797783599684,1431.20882755748

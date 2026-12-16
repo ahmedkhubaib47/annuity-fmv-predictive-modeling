@@ -5,13 +5,22 @@
 #' generate two source tables, merge, split 7,000/3,000, preprocess,
 #' compare exhaustive best-subset and forward selection (BIC and
 #' cross-validated selection procedure), fit the chosen model, evaluate on
-#' the held-out test set, run residual diagnostics, and write figures and
-#' a machine-readable summary to results/.
+#' the held-out test set, and run residual diagnostics. It then benchmarks
+#' additional model classes on the same split (ridge / elastic-net / lasso
+#' with nested cross-validation, a natural-cubic-spline GAM-style model,
+#' and a BIC-guided pairwise-interaction search), builds split-conformal
+#' prediction intervals for the best model by cross-validation, and runs
+#' partial-dependence, preprocessing-sensitivity and learning-curve
+#' analyses. Figures (PNG + SVG), CSV tables and a machine-readable
+#' summary are written to results/. All data are synthetic (see README):
+#' the original policy data are restricted and no public annuity FMV
+#' dataset exists.
 #'
 #' Usage (from the repository root): Rscript scripts/run_analysis.R
 
 suppressPackageStartupMessages({
   library(leaps)
+  library(glmnet)
   library(jsonlite)
 })
 
@@ -23,7 +32,8 @@ root <- if (length(file_arg) > 0) {
 } else {
   getwd()
 }
-for (f in c("generate_data.R", "preprocessing.R", "selection.R")) {
+for (f in c("generate_data.R", "preprocessing.R", "selection.R",
+            "models.R", "intervals.R", "effects.R")) {
   source(file.path(root, "R", f))
 }
 dir.create(file.path(root, "results", "figures"),
@@ -103,6 +113,269 @@ coef_table <- as.data.frame(coef(summary(model)))
 coef_table$term <- rownames(coef_table)
 rownames(coef_table) <- NULL
 
+
+## ---- Extended model-class comparison (same split, same design) -----------
+# Every class below sees the identical preprocessed design matrix and
+# 7,000/3,000 split as the subset-selection models above. Cross-validated
+# RMSE is computed on the training data only (procedure repeated inside
+# folds); the test set is used once per class for the comparison table.
+
+spline_vars <- c("age", "policy_duration_years", "guaranteed_rate",
+                 "equity_allocation_pct", "surrender_charge_pct",
+                 "log_account_value", "log_premium")
+
+# Interaction procedure used wherever the model must be refitted from
+# scratch (CV folds, conformal proper-training set, learning-curve
+# subsamples): base main effects are re-derived by forward selection with
+# BIC-chosen size on the data at hand, then pairwise interactions among
+# them are searched. The headline interaction model below instead uses
+# the exhaustive best-subset terms chosen above as its base.
+fit_interaction_procedure <- function(x, y) {
+  sel <- run_subset_selection(x, y, "forward", nvmax = 15)
+  base_vars <- selected_variables(sel, which.min(sel$table$bic))
+  model <- fit_interaction_search(x, y, base_vars, max_interactions = 12)
+  list(model = model, base_vars = base_vars)
+}
+predict_interaction_procedure <- function(fitted, x) {
+  predict_interaction_search(fitted$model, x)
+}
+
+cat("Fitting penalised, spline and interaction models...\n")
+glmnet_models <- list(
+  ridge = fit_glmnet_cv(x_train, y_train, alpha = 0),
+  elastic_net = fit_glmnet_cv(x_train, y_train, alpha = 0.5),
+  lasso = fit_glmnet_cv(x_train, y_train, alpha = 1)
+)
+spline_model <- fit_spline_model(x_train, y_train, spline_vars, df = 4)
+interaction_model <- fit_interaction_search(x_train, y_train, chosen_vars,
+                                            max_interactions = 12)
+cat("Interactions selected (BIC-guided):",
+    paste(interaction_model$selected_names, collapse = "; "), "\n")
+
+# Subset models at each method's own CV-optimal size, for the table.
+subset_models <- list()
+for (method in c("exhaustive", "forward")) {
+  size <- cv_long$size[cv_long$method == method][
+    which.min(cv_long$cv_rmse[cv_long$method == method])]
+  sel <- if (method == "exhaustive") exhaustive else forward
+  vars <- selected_variables(sel, size)
+  subset_models[[method]] <- list(
+    size = size, vars = vars,
+    model = fit_subset_model(x_train, y_train, vars),
+    cv_rmse = min(cv_long$cv_rmse[cv_long$method == method]))
+}
+
+cat("Nested cross-validation for penalised models (5 outer x 5 inner)...\n")
+nested <- nested_cv_glmnet(x_train, y_train, alphas = c(0, 0.5, 1),
+                           outer_folds = 5, inner_folds = 5)
+print(nested$summary)
+
+cat("Cross-validating spline and interaction procedures (5-fold)...\n")
+spline_cv <- cross_validate_procedure(
+  x_train, y_train,
+  function(x_tr, y_tr, x_te) {
+    predict_spline_model(
+      fit_spline_model(x_tr, y_tr, spline_vars, df = 4), x_te)
+  })
+interaction_cv <- cross_validate_procedure(
+  x_train, y_train,
+  function(x_tr, y_tr, x_te) {
+    predict_interaction_procedure(fit_interaction_procedure(x_tr, y_tr),
+                                  x_te)
+  })
+
+headline_predictors <- list(
+  best_subset = function(x) predict_subset_model(
+    subset_models$exhaustive$model, x, subset_models$exhaustive$vars),
+  forward = function(x) predict_subset_model(
+    subset_models$forward$model, x, subset_models$forward$vars),
+  ridge = function(x) predict_glmnet_cv(glmnet_models$ridge, x),
+  elastic_net = function(x) predict_glmnet_cv(glmnet_models$elastic_net, x),
+  lasso = function(x) predict_glmnet_cv(glmnet_models$lasso, x),
+  spline_gam = function(x) predict_spline_model(spline_model, x),
+  interaction_search = function(x) predict_interaction_search(
+    interaction_model, x)
+)
+nested_rmse <- function(alpha) {
+  nested$summary$pooled_rmse[nested$summary$alpha == alpha]
+}
+comparison_rows <- list(
+  data.frame(model = "Best-subset OLS (exhaustive)", key = "best_subset",
+             n_terms = subset_models$exhaustive$size,
+             cv_rmse = subset_models$exhaustive$cv_rmse,
+             cv_method = "5-fold CV of selection procedure (min over size)"),
+  data.frame(model = "Forward-selection OLS", key = "forward",
+             n_terms = subset_models$forward$size,
+             cv_rmse = subset_models$forward$cv_rmse,
+             cv_method = "5-fold CV of selection procedure (min over size)"),
+  data.frame(model = "Ridge (alpha = 0)", key = "ridge",
+             n_terms = glmnet_models$ridge$n_nonzero,
+             cv_rmse = nested_rmse(0),
+             cv_method = "Nested CV, pooled outer folds (5 x 5)"),
+  data.frame(model = "Elastic-net (alpha = 0.5)", key = "elastic_net",
+             n_terms = glmnet_models$elastic_net$n_nonzero,
+             cv_rmse = nested_rmse(0.5),
+             cv_method = "Nested CV, pooled outer folds (5 x 5)"),
+  data.frame(model = "Lasso (alpha = 1)", key = "lasso",
+             n_terms = glmnet_models$lasso$n_nonzero,
+             cv_rmse = nested_rmse(1),
+             cv_method = "Nested CV, pooled outer folds (5 x 5)"),
+  data.frame(model = "Spline GAM-style OLS (ns, df = 4)", key = "spline_gam",
+             n_terms = length(spline_model$design_columns),
+             cv_rmse = spline_cv$metrics[["rmse"]],
+             cv_method = "5-fold CV of full procedure"),
+  data.frame(model = "Interaction-search OLS (BIC forward)",
+             key = "interaction_search",
+             n_terms = length(chosen_vars) +
+               length(interaction_model$selected_names),
+             cv_rmse = interaction_cv$metrics[["rmse"]],
+             cv_method = "5-fold CV of full procedure")
+)
+model_comparison <- do.call(rbind, comparison_rows)
+test_metrics_by_model <- t(vapply(
+  model_comparison$key,
+  function(key) regression_metrics(y_test, headline_predictors[[key]](x_test)),
+  numeric(4)))
+model_comparison$test_rmse <- test_metrics_by_model[, "rmse"]
+model_comparison$test_mae <- test_metrics_by_model[, "mae"]
+model_comparison$test_r_squared <- test_metrics_by_model[, "r_squared"]
+model_comparison$test_mean_bias <- test_metrics_by_model[, "mean_bias"]
+model_comparison <- model_comparison[order(model_comparison$cv_rmse), ]
+rownames(model_comparison) <- NULL
+print(model_comparison[, c("model", "n_terms", "cv_rmse", "test_rmse",
+                           "test_mae", "test_r_squared")])
+
+# Best model is chosen by cross-validated training RMSE, not by test
+# performance, so the test set remains an honest final check.
+best_key <- model_comparison$key[1]
+best_label <- model_comparison$model[1]
+cat(sprintf("Best model by CV RMSE: %s (CV RMSE %.2f)\n",
+            best_label, model_comparison$cv_rmse[1]))
+
+## ---- Split-conformal prediction intervals for the best model -------------
+# The 7,000 training rows are split 5,000 proper-training / 2,000
+# calibration. The best model class is refitted from scratch on the
+# proper-training rows only (all tuning/selection redone there), absolute
+# residuals on the calibration rows give the conformal half-width, and
+# coverage/width are then measured once on the held-out test set.
+set.seed(20261215)
+proper_idx <- sample.int(length(y_train), size = 5000)
+calib_idx <- setdiff(seq_along(y_train), proper_idx)
+x_proper <- x_train[proper_idx, , drop = FALSE]
+y_proper <- y_train[proper_idx]
+x_calib <- x_train[calib_idx, , drop = FALSE]
+y_calib <- y_train[calib_idx]
+
+refit_best <- function(x, y) {
+  switch(best_key,
+    best_subset = {
+      sel <- run_subset_selection(x, y, "exhaustive", nvmax = 15)
+      vars <- selected_variables(sel, which.min(sel$table$bic))
+      list(predict = function(new_x) {
+        predict_subset_model(fit_subset_model(x, y, vars), new_x, vars)
+      }, detail = sprintf("exhaustive subset, BIC size %d", length(vars)))
+    },
+    forward = {
+      sel <- run_subset_selection(x, y, "forward", nvmax = 15)
+      vars <- selected_variables(sel, which.min(sel$table$bic))
+      list(predict = function(new_x) {
+        predict_subset_model(fit_subset_model(x, y, vars), new_x, vars)
+      }, detail = sprintf("forward subset, BIC size %d", length(vars)))
+    },
+    ridge = ,
+    elastic_net = ,
+    lasso = {
+      alpha <- c(ridge = 0, elastic_net = 0.5, lasso = 1)[[best_key]]
+      fitted <- fit_glmnet_cv(x, y, alpha = alpha)
+      list(predict = function(new_x) predict_glmnet_cv(fitted, new_x),
+           detail = sprintf("alpha = %g, lambda.min = %.4g",
+                            alpha, fitted$lambda_min))
+    },
+    spline_gam = {
+      fitted <- fit_spline_model(x, y, spline_vars, df = 4)
+      list(predict = function(new_x) predict_spline_model(fitted, new_x),
+           detail = "natural cubic splines, df = 4")
+    },
+    interaction_search = {
+      fitted <- fit_interaction_procedure(x, y)
+      list(predict = function(new_x) {
+        predict_interaction_procedure(fitted, new_x)
+      }, detail = sprintf(
+        "%d base terms, %d interactions selected",
+        length(fitted$base_vars),
+        length(fitted$model$selected_names)))
+    })
+}
+conformal_fit <- refit_best(x_proper, y_proper)
+calib_residuals <- y_calib - conformal_fit$predict(x_calib)
+conformal_pred_test <- conformal_fit$predict(x_test)
+conformal_rows <- list()
+conformal_by_group <- list()
+for (level in c(0.80, 0.95)) {
+  intervals <- conformal_interval(conformal_pred_test, calib_residuals,
+                                  alpha = 1 - level)
+  cov <- interval_coverage(y_test, intervals)
+  conformal_rows[[length(conformal_rows) + 1]] <- data.frame(
+    nominal_level = level, half_width = intervals$half_width[1],
+    empirical_coverage = cov[["coverage"]],
+    mean_width = cov[["mean_width"]],
+    median_width = cov[["median_width"]], n_test = cov[["n"]])
+  by_group <- conformal_coverage_by_group(y_test, intervals, groups = 4)
+  by_group$nominal_level <- level
+  conformal_by_group[[length(conformal_by_group) + 1]] <- by_group
+}
+conformal_summary <- do.call(rbind, conformal_rows)
+conformal_by_quartile <- do.call(rbind, conformal_by_group)
+conformal_point_metrics <- regression_metrics(y_test, conformal_pred_test)
+cat("Split-conformal intervals for", best_label, "\n")
+print(conformal_summary)
+print(conformal_by_quartile)
+
+## ---- Partial-dependence-style effects for key predictors ------------------
+# Note: equity_allocation_pct is deliberately not plotted -- it is not in
+# the best model's base terms, so its partial dependence is identically
+# flat and would convey nothing beyond that selection result.
+pdp_vars <- c("account_value", "premium_annual", "age",
+              "policy_duration_years", "guaranteed_rate",
+              "prior_withdrawals")
+pdp <- do.call(rbind, lapply(pdp_vars, function(v) {
+  partial_dependence(headline_predictors[[best_key]], prep, split$train, v,
+                     sample_n = 2000, seed = 20261214)
+}))
+
+## ---- Preprocessing sensitivity (fixed elastic-net class) -----------------
+cat("Sensitivity analysis: winsorisation x imputation (elastic-net)...\n")
+sensitivity <- sensitivity_analysis(split$train, split$test, predictors,
+                                    alpha = 0.5)
+print(sensitivity)
+
+## ---- Learning curves ------------------------------------------------------
+cat("Learning curves (interaction search, lasso, spline GAM)...\n")
+learning_predictors <- list(
+  "Interaction-search OLS" = function(x_tr, y_tr, x_te) {
+    predict_interaction_procedure(fit_interaction_procedure(x_tr, y_tr),
+                                  x_te)
+  },
+  "Lasso (alpha = 1)" = function(x_tr, y_tr, x_te) {
+    predict_glmnet_cv(fit_glmnet_cv(x_tr, y_tr, alpha = 1), x_te)
+  },
+  "Spline GAM-style OLS" = function(x_tr, y_tr, x_te) {
+    predict_spline_model(fit_spline_model(x_tr, y_tr, spline_vars, df = 4),
+                         x_te)
+  }
+)
+learning_curves <- do.call(rbind, lapply(
+  names(learning_predictors), function(nm) {
+    curve <- learning_curve(x_train, y_train, x_test, y_test,
+                            learning_predictors[[nm]],
+                            sizes = c(500, 1000, 2000, 3500, 5000, 7000),
+                            reps = 3, seed = 20261214)
+    curve$model <- nm
+    curve
+  }))
+print(learning_curves)
+
+
 ## ---- Figures (base graphics, PNG + SVG) -----------------------------------
 save_plot <- function(name, plot_fn, width = 900, height = 650) {
   png(file.path(root, "results", "figures", paste0(name, ".png")),
@@ -130,8 +403,15 @@ save_plot("selection_comparison", function() {
          col = c("black", "firebrick"), bty = "n", cex = 0.8)
 })
 
+# Scatter panels plot seeded samples (400 test / 300 training points)
+# so the SVG figures stay
+# small; every reported metric is computed on the full data.
+set.seed(20261214)
+scatter_idx <- sample.int(length(y_test), 400)
+train_scatter_idx <- sample.int(length(y_train), 300)
+
 save_plot("observed_vs_predicted", function() {
-  plot(y_test, pred_test, pch = 16, cex = 0.35,
+  plot(y_test[scatter_idx], pred_test[scatter_idx], pch = 16, cex = 0.35,
        col = adjustcolor("steelblue", alpha.f = 0.45),
        xlab = "Observed fair market value (synthetic test set)",
        ylab = "Predicted fair market value",
@@ -141,22 +421,153 @@ save_plot("observed_vs_predicted", function() {
 
 save_plot("residual_diagnostics", function() {
   par(mfrow = c(2, 2), mar = c(4.2, 4.2, 2.5, 1))
-  plot(fitted(model), residuals(model), pch = 16, cex = 0.35,
+  plot(fitted(model)[train_scatter_idx],
+       residuals(model)[train_scatter_idx], pch = 16, cex = 0.35,
        col = adjustcolor("steelblue", alpha.f = 0.4),
        xlab = "Fitted values", ylab = "Residuals",
        main = "Residuals vs fitted")
   abline(h = 0, col = "firebrick")
-  qqnorm(residuals(model), pch = 16, cex = 0.35,
+  qqnorm(residuals(model)[train_scatter_idx], pch = 16, cex = 0.35,
          col = adjustcolor("steelblue", alpha.f = 0.4),
          main = "Normal Q-Q plot")
   qqline(residuals(model), col = "firebrick")
-  plot(fitted(model), sqrt(abs(rstandard(model))), pch = 16, cex = 0.35,
+  plot(fitted(model)[train_scatter_idx],
+       sqrt(abs(rstandard(model)))[train_scatter_idx], pch = 16, cex = 0.35,
        col = adjustcolor("steelblue", alpha.f = 0.4),
        xlab = "Fitted values", ylab = "sqrt(|standardised residuals|)",
        main = "Scale-location")
   hist(residuals(model), breaks = 40, col = "steelblue", border = "white",
        xlab = "Residuals", main = "Residual distribution")
 })
+
+
+# Model-class comparison: test RMSE by class (ordered by CV RMSE).
+save_plot("model_comparison", function() {
+  par(mar = c(4.2, 13, 2.5, 1))
+  ord <- order(model_comparison$test_rmse, decreasing = TRUE)
+  barplot(model_comparison$test_rmse[ord],
+          names.arg = model_comparison$model[ord], horiz = TRUE, las = 1,
+          cex.names = 0.75, col = "steelblue",
+          xlab = "Test RMSE (synthetic test set, 3,000 policies)",
+          main = "Model-class comparison on the held-out test set")
+}, width = 1000, height = 600)
+
+# Nested CV: outer-fold RMSE per penalised model, pooled estimate marked.
+save_plot("nested_cv", function() {
+  par(mar = c(4.2, 4.2, 2.5, 1))
+  folds <- nested$fold_results
+  alphas <- sort(unique(folds$alpha))
+  plot(NA, xlim = c(0.6, length(alphas) + 0.4),
+       ylim = range(folds$rmse) * c(0.98, 1.02), xaxt = "n",
+       xlab = "Elastic-net alpha (0 = ridge, 1 = lasso)",
+       ylab = "Outer-fold RMSE (training data)",
+       main = "Nested CV: outer-fold RMSE, lambda chosen in inner folds")
+  axis(1, at = seq_along(alphas), labels = alphas)
+  for (i in seq_along(alphas)) {
+    sub <- folds[folds$alpha == alphas[i], ]
+    points(rep(i, nrow(sub)), sub$rmse, pch = 19,
+           col = adjustcolor("steelblue", alpha.f = 0.7))
+    pooled <- nested$summary$pooled_rmse[nested$summary$alpha == alphas[i]]
+    segments(i - 0.25, pooled, i + 0.25, pooled, col = "firebrick",
+             lwd = 2)
+  }
+  legend("topright", c("Outer fold", "Pooled outer RMSE"),
+         pch = c(19, NA), lty = c(NA, 1),
+         col = c("steelblue", "firebrick"), bty = "n", cex = 0.8)
+})
+
+# Split-conformal coverage: overall and by predicted-value quartile.
+save_plot("conformal_coverage", function() {
+  par(mfrow = c(1, 2), mar = c(4.2, 4.2, 2.5, 1))
+  barplot(conformal_summary$empirical_coverage * 100,
+          names.arg = sprintf("%d%%", 100 * conformal_summary$nominal_level),
+          ylim = c(0, 100), col = "steelblue",
+          xlab = "Nominal level", ylab = "Empirical coverage (%)",
+          main = "Overall coverage")
+  points(seq_len(nrow(conformal_summary)),
+         conformal_summary$nominal_level * 100, pch = 4, cex = 1.4,
+         col = "firebrick", lwd = 2)
+  legend("topleft", "Nominal", pch = 4, col = "firebrick", bty = "n",
+         cex = 0.8)
+  q95 <- conformal_by_quartile[conformal_by_quartile$nominal_level == 0.95, ]
+  q80 <- conformal_by_quartile[conformal_by_quartile$nominal_level == 0.80, ]
+  barplot(rbind(q80$coverage, q95$coverage) * 100, beside = TRUE,
+          names.arg = paste0("Q", q95$group), ylim = c(0, 100),
+          col = c("steelblue", "darkorange"),
+          xlab = "Predicted-FMV quartile", ylab = "Empirical coverage (%)",
+          main = "Coverage by quartile")
+  abline(h = c(80, 95), col = c("steelblue", "darkorange"), lty = 2)
+  legend("bottomleft", c("80% interval", "95% interval"),
+         fill = c("steelblue", "darkorange"), bty = "n", cex = 0.8)
+}, width = 1000, height = 600)
+
+# Partial-dependence curves (centred) for key raw predictors.
+save_plot("partial_dependence", function() {
+  par(mfrow = c(2, 3), mar = c(4.2, 4.2, 2.5, 1), oma = c(0, 0, 2.5, 0))
+  for (v in pdp_vars) {
+    sub <- pdp[pdp$variable == v, ]
+    plot(sub$grid_value, sub$mean_prediction_centered, type = "l",
+         lwd = 1.8, col = "steelblue", xlab = v,
+         ylab = "Centred mean prediction",
+         main = paste("PDP:", v))
+    abline(h = 0, col = "grey60", lty = 2)
+  }
+  mtext(sprintf("Partial dependence of %s (training average, n = 2,000)",
+                best_label),
+        outer = TRUE, line = 0.8, cex = 0.9)
+}, width = 1100, height = 700)
+
+# Preprocessing sensitivity: test RMSE by winsorisation and imputation.
+save_plot("sensitivity", function() {
+  par(mar = c(4.2, 4.2, 2.5, 1))
+  strategies <- unique(sensitivity$impute)
+  labels <- c(median = "Median", mean = "Mean",
+              median_indicator = "Median + indicator")
+  cols <- c(median = "black", mean = "firebrick",
+            median_indicator = "steelblue")
+  plot(NA, xlim = range(sensitivity$winsor_prob) * 100,
+       ylim = range(sensitivity$test_rmse) * c(0.999, 1.001),
+       xlab = "Winsorisation tail (%) (0 = none)",
+       ylab = "Test RMSE (elastic-net, alpha = 0.5)",
+       main = "Sensitivity to preprocessing choices")
+  for (strategy in strategies) {
+    sub <- sensitivity[sensitivity$impute == strategy, ]
+    sub <- sub[order(sub$winsor_prob), ]
+    lines(sub$winsor_prob * 100, sub$test_rmse, type = "b", pch = 19,
+          col = cols[[strategy]])
+  }
+  legend("topright", labels[strategies], pch = 19, lty = 1,
+         col = cols[strategies], bty = "n", cex = 0.8)
+})
+
+# Learning curves: test RMSE against training-set size.
+save_plot("learning_curves", function() {
+  par(mar = c(4.2, 4.2, 2.5, 1))
+  models <- unique(learning_curves$model)
+  cols <- c("Interaction-search OLS" = "firebrick",
+            "Lasso (alpha = 1)" = "steelblue",
+            "Spline GAM-style OLS" = "darkorange")
+  plot(NA, xlim = range(learning_curves$train_size),
+       ylim = range(learning_curves$mean_test_rmse +
+                      learning_curves$sd_test_rmse) * c(0.98, 1.02),
+       xlab = "Training-set size", ylab = "Test RMSE (mean +/- SD, 3 reps)",
+       main = "Learning curves on the synthetic test set")
+  for (nm in models) {
+    sub <- learning_curves[learning_curves$model == nm, ]
+    sub <- sub[order(sub$train_size), ]
+    lines(sub$train_size, sub$mean_test_rmse, type = "b", pch = 19,
+          col = cols[[nm]])
+    has_sd <- sub$sd_test_rmse > 0
+    arrows(sub$train_size[has_sd],
+           sub$mean_test_rmse[has_sd] - sub$sd_test_rmse[has_sd],
+           sub$train_size[has_sd],
+           sub$mean_test_rmse[has_sd] + sub$sd_test_rmse[has_sd],
+           angle = 90, code = 3, length = 0.04, col = cols[[nm]])
+  }
+  legend("topright", models, pch = 19, lty = 1, col = cols[models],
+         bty = "n", cex = 0.8)
+})
+
 
 ## ---- Machine-readable summary ---------------------------------------------
 summary_list <- list(
@@ -186,11 +597,63 @@ summary_list <- list(
     max_vif = max(diagnostics$vif, na.rm = TRUE)
   ),
   model_comparison = comparison,
-  coefficients = coef_table
+  coefficients = coef_table,
+  model_class_comparison = model_comparison,
+  best_model_by_cv = list(key = best_key, label = best_label,
+                          cv_rmse = model_comparison$cv_rmse[1]),
+  glmnet_tuning = lapply(glmnet_models, function(m) list(
+    alpha = m$alpha, lambda_min = m$lambda_min,
+    lambda_1se = m$lambda_1se, n_nonzero = m$n_nonzero)),
+  nested_cv_glmnet = list(summary = nested$summary,
+                          fold_results = nested$fold_results),
+  spline_gam = list(spline_vars = spline_vars, df = 4,
+                    n_design_columns = length(spline_model$design_columns),
+                    cv_rmse = spline_cv$metrics[["rmse"]],
+                    cv_fold_rmse = spline_cv$fold_rmse),
+  interaction_search = list(
+    base_terms = chosen_vars,
+    selected_interactions = interaction_model$selected_names,
+    bic_path = interaction_model$bic_path,
+    cv_rmse = interaction_cv$metrics[["rmse"]],
+    cv_fold_rmse = interaction_cv$fold_rmse),
+  conformal = list(
+    method = paste("Split-conformal, absolute-residual scores;",
+                   "5,000 proper-training / 2,000 calibration split of",
+                   "the 7,000 training rows; best model class refitted",
+                   "on proper-training rows only."),
+    model = best_label, refit_detail = conformal_fit$detail,
+    proper_train_n = length(y_proper), calibration_n = length(y_calib),
+    point_test_metrics = as.list(round(conformal_point_metrics, 4)),
+    summary = conformal_summary,
+    coverage_by_predicted_quartile = conformal_by_quartile),
+  partial_dependence = list(variables = pdp_vars, sample_n = 2000,
+                            file = "results/partial_dependence.csv"),
+  sensitivity = sensitivity,
+  learning_curves = learning_curves
 )
 write_json(summary_list,
            file.path(root, "results", "summary.json"),
            pretty = TRUE, auto_unbox = TRUE, digits = 6)
 writeLines(capture.output(sessionInfo()),
            file.path(root, "results", "session_info.txt"))
-cat("Wrote results/summary.json, figures and session info.\n")
+
+## ---- Tabular results ------------------------------------------------------
+write_result_csv <- function(df, name) {
+  write.csv(df, file.path(root, "results", name), row.names = FALSE)
+}
+write_result_csv(model_comparison, "model_comparison.csv")
+write_result_csv(nested$summary, "nested_cv_summary.csv")
+write_result_csv(nested$fold_results, "nested_cv_folds.csv")
+write_result_csv(conformal_summary, "conformal_summary.csv")
+write_result_csv(conformal_by_quartile,
+                 "conformal_coverage_by_quartile.csv")
+write_result_csv(pdp, "partial_dependence.csv")
+write_result_csv(sensitivity, "sensitivity.csv")
+write_result_csv(learning_curves, "learning_curves.csv")
+write_result_csv(
+  data.frame(step = seq_along(interaction_model$bic_path) - 1,
+             added_interaction = c("(base main effects only)",
+                                   interaction_model$selected_names),
+             bic = interaction_model$bic_path),
+  "interaction_search_path.csv")
+cat("Wrote results/summary.json, CSV tables, figures and session info.\n")

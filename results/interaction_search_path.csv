@@ -1,0 +1,14 @@
+"step","added_interaction","bic"
+0,"(base main effects only)",147395.452246593
+1,"premium_annual x rider_ltc",145673.462606618
+2,"premium_annual x rider_income",143868.060812151
+3,"account_value x age_x_duration",142822.432107881
+4,"premium_annual x rider_death_benefit",141927.916196836
+5,"account_value x policy_duration_years",141667.380569672
+6,"account_value x prior_withdrawals",141364.535809739
+7,"smoker x account_value",141240.506076514
+8,"account_value x rider_income",141141.449164597
+9,"income_band250k+ x premium_annual",141088.739261893
+10,"account_value x log_account_value",141030.489222334
+11,"policy_duration_years x account_x_guaranteed",140990.771511672
+12,"rider_ltc x account_x_guaranteed",140953.406833677
