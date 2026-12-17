@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below."
+type: software
+title: "Annuity Fair Market Value Prediction"
+abstract: "This repository reconstructs a predictive analytics study of annuity fair market value (FMV) from policy characteristics and compares model classes under a common, leakage-safe evaluation protocol."
+authors:
+  - given-names: Ahmed
+    family-names: Khubaib
+version: "0.2.0"
+date-released: "2026-12-17"
+keywords:
+  - annuity valuation
+  - variable selection
+  - penalized regression
+  - conformal prediction
+  - model validation
