@@ -4,14 +4,14 @@
 #' models (see `R/selection.R`), this module implements, on exactly the
 #' same preprocessed design matrix and train/test split:
 #' \itemize{
-#'   \item penalised regression (ridge / elastic-net / lasso) via
+#'   \item penalized regression (ridge / elastic-net / lasso) via
 #'     `glmnet::cv.glmnet`, with the penalty chosen by inner cross-validation;
 #'   \item a spline GAM-style OLS model: natural cubic spline bases
 #'     (`splines::ns`) for key continuous predictors plus linear main
 #'     effects for every remaining design term;
 #'   \item a BIC-guided forward search over pairwise interactions of the
 #'     strongest main effects, on top of those main effects;
-#'   \item nested cross-validation for the penalised models (outer folds
+#'   \item nested cross-validation for the penalized models (outer folds
 #'     give an honest error estimate; inner folds choose lambda), generic
 #'     K-fold cross-validation of any fit/predict procedure, and learning
 #'     curves (test error against training-set size).
@@ -32,12 +32,12 @@ make_folds <- function(n, folds = 5, seed = 20261214) {
   sample(rep(seq_len(folds), length.out = n))
 }
 
-#' Fit penalised regression with cross-validated penalty.
+#' Fit penalized regression with cross-validated penalty.
 #'
 #' Thin, reproducible wrapper around `glmnet::cv.glmnet`: fold assignments
 #' are generated from `seed` and passed explicitly, predictors are
-#' standardised by glmnet (coefficients returned on the original scale),
-#' and the lambda minimising inner-CV mean squared error is selected
+#' standardized by glmnet (coefficients returned on the original scale),
+#' and the lambda minimizing inner-CV mean squared error is selected
 #' (`lambda.min`; `lambda.1se` is recorded for reference).
 #'
 #' @param x Numeric design matrix (no intercept column).
@@ -62,7 +62,7 @@ predict_glmnet_cv <- function(model, x) {
   as.numeric(stats::predict(model$fit, newx = x, s = "lambda.min"))
 }
 
-#' Nested cross-validation for penalised regression.
+#' Nested cross-validation for penalized regression.
 #'
 #' Outer folds are never used for lambda selection: within each outer
 #' training set, lambda is chosen by inner K-fold CV (`cv.glmnet`), the
@@ -208,7 +208,7 @@ predict_spline_model <- function(model, x) {
 #' Starts from the main effects in `base_vars` and greedily adds the
 #' pairwise interaction (among `base_vars`) that most reduces BIC,
 #' stopping when no candidate improves BIC or `max_interactions` have
-#' been added. Main effects are training-standardised before forming
+#' been added. Main effects are training-standardized before forming
 #' products, which keeps the design well conditioned when raw variables
 #' are on very different scales (e.g. account value vs rates); the
 #' centring/scaling constants are stored for prediction.
@@ -225,8 +225,8 @@ predict_spline_model <- function(model, x) {
 #'   searched among these.
 #' @param max_interactions Maximum number of interactions to add.
 #' @return List with selected interaction pairs, the BIC path (starting
-#'   BIC plus one value per accepted interaction), standardisation
-#'   constants, and OLS coefficients on the standardised design.
+#'   BIC plus one value per accepted interaction), standardization
+#'   constants, and OLS coefficients on the standardized design.
 fit_interaction_search <- function(x, y, base_vars, max_interactions = 12) {
   stopifnot(all(base_vars %in% colnames(x)), length(base_vars) >= 2)
   centers <- colMeans(x[, base_vars, drop = FALSE])

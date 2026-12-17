@@ -3,13 +3,13 @@ Title: Annuity Fair Market Value Predictive Modeling (Reconstruction)
 Version: 0.2.0
 Author: Ahmed Khubaib
 Description: Reconstructed implementation of a predictive analytics project
-    modelling annuity fair market value from policy characteristics, with
-    exhaustive best-subset and forward variable selection, penalised
+    modeling annuity fair market value from policy characteristics, with
+    exhaustive best-subset and forward variable selection, penalized
     regression (ridge/elastic-net/lasso) under nested cross-validation, a
     natural-cubic-spline GAM-style model, BIC-guided pairwise-interaction
     search, split-conformal prediction intervals, partial-dependence
     effects, preprocessing sensitivity analysis and learning curves. Runs
-    on a clearly labelled synthetic dataset because the original policy
+    on a clearly labeled synthetic dataset because the original policy
     data is restricted and no public annuity FMV dataset exists.
 Depends: R (>= 4.0)
 Imports: leaps, glmnet, jsonlite, splines

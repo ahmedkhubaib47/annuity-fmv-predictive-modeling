@@ -9,7 +9,7 @@
 #' column while holding its own transformations fixed.
 #'
 #' The sensitivity analysis refits one fixed model class under every
-#' combination of winsorisation threshold and imputation strategy, with
+#' combination of winsorization threshold and imputation strategy, with
 #' preprocessing statistics re-estimated on the training data each time,
 #' so differences in test RMSE are attributable to preprocessing alone.
 
@@ -61,16 +61,16 @@ partial_dependence <- function(predict_design, prep, train_df, variable,
 #' @param train_df,test_df Raw training/test data frames (with response).
 #' @param predictors Candidate predictor names.
 #' @param response Response column name.
-#' @param winsor_probs Winsorisation tail probabilities to try; 0 means
-#'   no winsorisation.
+#' @param winsor_probs Winsorization tail probabilities to try; 0 means
+#'   no winsorization.
 #' @param impute_strategies Imputation strategies passed to
 #'   [fit_preprocessor()].
 #' @param alpha Elastic-net mixing parameter of the fixed model class
-#'   (penalised regression with inner-CV lambda, so the comparison is not
+#'   (penalized regression with inner-CV lambda, so the comparison is not
 #'   confounded by subset-selection instability).
 #' @param seed Seed for the glmnet inner fold assignments (held constant
 #'   across configurations).
-#' @return Data frame with one row per configuration: winsorisation
+#' @return Data frame with one row per configuration: winsorization
 #'   threshold, imputation strategy, design terms, chosen lambda,
 #'   non-zero coefficients, and test RMSE/MAE/R2.
 sensitivity_analysis <- function(train_df, test_df, predictors,

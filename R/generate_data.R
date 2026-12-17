@@ -1,7 +1,7 @@
 #' Synthetic annuity policy data generation
 #'
 #' The original policy dataset is restricted and cannot be published. This
-#' generator creates a clearly labelled synthetic substitute with the same
+#' generator creates a clearly labeled synthetic substitute with the same
 #' broad structure: 10,000 policies and 23 candidate predictors split across
 #' two source tables (policy administration and valuation), so that the
 #' merging and preprocessing steps of the original workflow are preserved.
@@ -19,7 +19,7 @@
 #'     and smoking status, equity allocation (quadratic), and interactions,
 #'     plus heteroskedastic noise proportional to account value. The noise
 #'     represents unobserved valuation assumptions (discount curves,
-#'     mortality tables, policyholder behaviour) in the original FMV figures.
+#'     mortality tables, policyholder behavior) in the original FMV figures.
 #'   \item A small proportion of missing values and premium outliers is
 #'     injected so preprocessing is genuinely exercised.
 #' }
@@ -175,7 +175,7 @@ generate_policy_tables <- function(n = 10000, seed = 20261214) {
   ## ---- Injected recording errors / missingness ---------------------------
   # Premium recording outliers are injected into the recorded field only,
   # after account value and FMV are computed, mimicking data-entry errors
-  # that preprocessing (winsorisation) is expected to neutralise.
+  # that preprocessing (winsorization) is expected to neutralize.
   outlier_idx <- sample.int(n, size = round(0.004 * n))
   valuation$premium_annual[outlier_idx] <-
     valuation$premium_annual[outlier_idx] *

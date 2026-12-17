@@ -86,16 +86,16 @@ check(all(diag_out$vif >= 1 - 1e-8), "VIFs are at least 1")
 prep_none <- fit_preprocessor(split$train, predictor_names(),
                               winsor_prob = 0)
 check(length(prep_none$winsor_limits) == 0,
-      "winsor_prob = 0 disables winsorisation")
+      "winsor_prob = 0 disables winsorization")
 prep_wide <- fit_preprocessor(split$train, predictor_names(),
                               winsor_prob = 0.025)
 check(prep_wide$winsor_limits$premium_annual[2] <
         prep$winsor_limits$premium_annual[2],
-      "larger winsorisation tail gives tighter upper limit")
+      "larger winsorization tail gives tighter upper limit")
 x_none <- transform_preprocessor(prep_none, split$train)
 check(max(x_none[, "premium_annual"]) >=
         max(x_train[, "premium_annual"]),
-      "no-winsorisation design retains larger premium values")
+      "no-winsorization design retains larger premium values")
 prep_mean <- fit_preprocessor(split$train, predictor_names(),
                               impute = "mean")
 x_mean <- transform_preprocessor(prep_mean, split$train)
@@ -113,7 +113,7 @@ check(all(x_ind[, "withdrawal_rate_missing"] %in% c(0, 1)) &&
 check(ncol(x_ind) == ncol(x_train) + length(prep_ind$indicator_vars),
       "indicator design adds exactly one column per affected variable")
 
-## Penalised regression wrapper: reproducibility and sanity
+## Penalized regression wrapper: reproducibility and sanity
 set.seed(11)
 xg <- matrix(rnorm(800 * 10), ncol = 10,
              dimnames = list(NULL, paste0("g", 1:10)))
@@ -155,7 +155,7 @@ check(all(nested$fold_results$n_test > 0) &&
 check(all(is.finite(nested$oof_predictions[["1"]])),
       "nested-CV out-of-fold predictions are finite")
 
-## Spline GAM-style model: basis dimensions and extrapolation behaviour
+## Spline GAM-style model: basis dimensions and extrapolation behavior
 spline_vars <- c("g1", "g2", "g3")
 spec <- fit_spline_spec(xg, spline_vars, df = 4)
 z_spline <- spline_design(xg, spec)
@@ -257,7 +257,7 @@ check(stats::cor(pdp$grid_value, pdp$mean_prediction,
                  method = "spearman") > 0.9,
       "PDP: account-value effect is monotone increasing (Spearman > 0.9)")
 check(abs(mean(pdp$mean_prediction_centered)) < 1e-8,
-      "PDP centred curve has mean zero")
+      "PDP centered curve has mean zero")
 
 ## Sensitivity pipeline runs end-to-end on the synthetic split
 sens <- sensitivity_analysis(split$train, split$test, predictor_names(),

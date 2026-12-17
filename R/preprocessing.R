@@ -1,7 +1,7 @@
 #' Merging and preprocessing for the annuity FMV model
 #'
 #' The preprocessor is fitted on training data only (medians, modes,
-#' winsorisation limits and factor levels), then applied unchanged to the
+#' winsorization limits and factor levels), then applied unchanged to the
 #' test set, so no information leaks from test into training.
 
 #' Merge the administration and valuation source tables on policy id.
@@ -34,9 +34,9 @@ split_train_test <- function(df, train_n = 7000, seed = 20261214) {
 #'
 #' @param train Training data frame.
 #' @param predictors Candidate predictor names (23 source variables).
-#' @param winsor_prob Tail probability winsorised in each tail of the
+#' @param winsor_prob Tail probability winsorized in each tail of the
 #'   error-prone recorded fields (default 0.005, i.e. limits at the 0.5th
-#'   and 99.5th training percentiles). Use 0 (or `NA`) for no winsorisation.
+#'   and 99.5th training percentiles). Use 0 (or `NA`) for no winsorization.
 #'   Exposed so the sensitivity analysis can vary the threshold while every
 #'   other preprocessing step is held fixed.
 #' @param impute Numeric imputation strategy: `"median"` (default),
@@ -69,7 +69,7 @@ fit_preprocessor <- function(train, predictors, winsor_prob = 0.005,
   } else {
     character(0)
   }
-  # Winsorisation is restricted to error-prone recorded fields; genuine
+  # Winsorization is restricted to error-prone recorded fields; genuine
   # heavy-tailed quantities such as account value are left untouched so
   # tail policies remain predictable.
   winsor_vars <- intersect(c("premium_annual", "prior_withdrawals"),

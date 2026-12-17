@@ -7,3 +7,5 @@
 data/raw/
 *.csv
 !data/sample/*.csv
+!results/*.csv
+.DS_Store

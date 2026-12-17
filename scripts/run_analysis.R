@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 #' Annuity fair market value prediction — reconstructed implementation
 #'
-#' Runs the full workflow on the clearly labelled synthetic dataset:
+#' Runs the full workflow on the clearly labeled synthetic dataset:
 #' generate two source tables, merge, split 7,000/3,000, preprocess,
 #' compare exhaustive best-subset and forward selection (BIC and
 #' cross-validated selection procedure), fit the chosen model, evaluate on
@@ -140,7 +140,7 @@ predict_interaction_procedure <- function(fitted, x) {
   predict_interaction_search(fitted$model, x)
 }
 
-cat("Fitting penalised, spline and interaction models...\n")
+cat("Fitting penalized, spline and interaction models...\n")
 glmnet_models <- list(
   ridge = fit_glmnet_cv(x_train, y_train, alpha = 0),
   elastic_net = fit_glmnet_cv(x_train, y_train, alpha = 0.5),
@@ -165,7 +165,7 @@ for (method in c("exhaustive", "forward")) {
     cv_rmse = min(cv_long$cv_rmse[cv_long$method == method]))
 }
 
-cat("Nested cross-validation for penalised models (5 outer x 5 inner)...\n")
+cat("Nested cross-validation for penalized models (5 outer x 5 inner)...\n")
 nested <- nested_cv_glmnet(x_train, y_train, alphas = c(0, 0.5, 1),
                            outer_folds = 5, inner_folds = 5)
 print(nested$summary)
@@ -344,7 +344,7 @@ pdp <- do.call(rbind, lapply(pdp_vars, function(v) {
 }))
 
 ## ---- Preprocessing sensitivity (fixed elastic-net class) -----------------
-cat("Sensitivity analysis: winsorisation x imputation (elastic-net)...\n")
+cat("Sensitivity analysis: winsorization x imputation (elastic-net)...\n")
 sensitivity <- sensitivity_analysis(split$train, split$test, predictors,
                                     alpha = 0.5)
 print(sensitivity)
@@ -434,7 +434,7 @@ save_plot("residual_diagnostics", function() {
   plot(fitted(model)[train_scatter_idx],
        sqrt(abs(rstandard(model)))[train_scatter_idx], pch = 16, cex = 0.35,
        col = adjustcolor("steelblue", alpha.f = 0.4),
-       xlab = "Fitted values", ylab = "sqrt(|standardised residuals|)",
+       xlab = "Fitted values", ylab = "sqrt(|standardized residuals|)",
        main = "Scale-location")
   hist(residuals(model), breaks = 40, col = "steelblue", border = "white",
        xlab = "Residuals", main = "Residual distribution")
@@ -452,7 +452,7 @@ save_plot("model_comparison", function() {
           main = "Model-class comparison on the held-out test set")
 }, width = 1000, height = 600)
 
-# Nested CV: outer-fold RMSE per penalised model, pooled estimate marked.
+# Nested CV: outer-fold RMSE per penalized model, pooled estimate marked.
 save_plot("nested_cv", function() {
   par(mar = c(4.2, 4.2, 2.5, 1))
   folds <- nested$fold_results
@@ -501,23 +501,23 @@ save_plot("conformal_coverage", function() {
          fill = c("steelblue", "darkorange"), bty = "n", cex = 0.8)
 }, width = 1000, height = 600)
 
-# Partial-dependence curves (centred) for key raw predictors.
+# Partial-dependence curves (centered) for key raw predictors.
 save_plot("partial_dependence", function() {
   par(mfrow = c(2, 3), mar = c(4.2, 4.2, 2.5, 1), oma = c(0, 0, 2.5, 0))
   for (v in pdp_vars) {
     sub <- pdp[pdp$variable == v, ]
     plot(sub$grid_value, sub$mean_prediction_centered, type = "l",
          lwd = 1.8, col = "steelblue", xlab = v,
-         ylab = "Centred mean prediction",
+         ylab = "Centered mean prediction",
          main = paste("PDP:", v))
-    abline(h = 0, col = "grey60", lty = 2)
+    abline(h = 0, col = "gray60", lty = 2)
   }
   mtext(sprintf("Partial dependence of %s (training average, n = 2,000)",
                 best_label),
         outer = TRUE, line = 0.8, cex = 0.9)
 }, width = 1100, height = 700)
 
-# Preprocessing sensitivity: test RMSE by winsorisation and imputation.
+# Preprocessing sensitivity: test RMSE by winsorization and imputation.
 save_plot("sensitivity", function() {
   par(mar = c(4.2, 4.2, 2.5, 1))
   strategies <- unique(sensitivity$impute)
@@ -527,7 +527,7 @@ save_plot("sensitivity", function() {
             median_indicator = "steelblue")
   plot(NA, xlim = range(sensitivity$winsor_prob) * 100,
        ylim = range(sensitivity$test_rmse) * c(0.999, 1.001),
-       xlab = "Winsorisation tail (%) (0 = none)",
+       xlab = "Winsorization tail (%) (0 = none)",
        ylab = "Test RMSE (elastic-net, alpha = 0.5)",
        main = "Sensitivity to preprocessing choices")
   for (strategy in strategies) {
